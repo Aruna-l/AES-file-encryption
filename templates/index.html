@@ -1,0 +1,194 @@
+{% extends "layout.html" %}
+
+{% block title %}AES File Protector · Web{% endblock %}
+
+{% block content %}
+<div class="card">
+    <div class="text-center mb-4">
+        <h2 class="mb-2">AES File Protector</h2>
+        <p class="text-muted mb-4">Securely encrypt and decrypt your files with AES-256 encryption</p>
+    </div>
+
+    {% with messages = get_flashed_messages(with_categories=True) %}
+        {% if messages %}
+            {% for category, message in messages %}
+                <div class="alert alert-{{ category }} alert-dismissible fade show" role="alert">
+                    {{ message }}
+                    <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+                </div>
+            {% endfor %}
+        {% endif %}
+    {% endwith %}
+
+    <form id="protectForm" method="post" enctype="multipart/form-data">
+        <div class="mb-4">
+            <div class="file-upload-container p-4 border rounded text-center" id="dropZone">
+                <i class="bi bi-cloud-arrow-up fs-1 text-muted mb-2"></i>
+                <div class="fw-medium mb-1">Drag & drop your file here</div>
+                <p class="text-muted small mb-3">or</p>
+                <button type="button" class="btn btn-outline-primary" id="chooseFileBtn">
+                    <i class="bi bi-upload me-2"></i> Choose File
+                </button>
+                <input class="d-none" type="file" name="file" id="fileInput" required>
+                <div class="mt-3 small text-muted" id="fileName">No file selected</div>
+                <div class="mt-1 small text-primary" id="modeHint"></div>
+            </div>
+        </div>
+
+        <div class="mb-4">
+            <label for="password" class="form-label fw-medium">Password</label>
+            <div class="input-group">
+                <input type="password" class="form-control" id="password" name="password" 
+                       placeholder="Enter a strong password" required>
+                <button class="btn btn-outline-secondary" type="button" id="togglePassword">
+                    <i class="bi bi-eye"></i>
+                </button>
+            </div>
+            <div class="form-text">Use a strong password. It will be required to decrypt the file.</div>
+        </div>
+
+        <div class="d-grid gap-2 d-md-flex">
+            <button type="submit" name="action" value="encrypt" class="btn btn-primary flex-grow-1">
+                <i class="bi bi-lock-fill me-2"></i> Encrypt File
+            </button>
+            <button type="submit" name="action" value="decrypt" 
+                    class="btn btn-outline-secondary flex-grow-1" id="decryptButton">
+                <i class="bi bi-unlock-fill me-2"></i> Decrypt File
+            </button>
+        </div>
+
+        <div class="alert alert-info mt-3 d-flex align-items-center d-none" id="progressChip" role="alert">
+            <div class="spinner-border spinner-border-sm me-2" role="status">
+                <span class="visually-hidden">Loading...</span>
+            </div>
+            <div id="progressText">Processing your file, please wait...</div>
+        </div>
+    </form>
+
+    {% if download_info %}
+        <div class="alert alert-success mt-4" role="alert">
+            <div class="d-flex justify-content-between align-items-center">
+                <div>
+                    <h5 class="alert-heading mb-1">File Ready!</h5>
+                    <p class="mb-0">Your file has been processed successfully.</p>
+                </div>
+                <a href="{{ url_for('download_file', token=download_info.token) }}" 
+                   class="btn btn-success">
+                    <i class="bi bi-download me-1"></i> Download
+                </a>
+            </div>
+        </div>
+    {% endif %}
+</div>
+{% endblock %}
+
+{% block head %}
+<style>
+    .file-upload-container {
+        border: 2px dashed var(--border-color);
+        transition: all 0.3s ease;
+        background-color: #f8f9fa;
+    }
+    .file-upload-container:hover {
+        border-color: var(--primary-color);
+        background-color: #f1f5ff;
+    }
+    .file-upload-container.dragover {
+        border-color: var(--primary-color);
+        background-color: #e6f0ff;
+    }
+    #togglePassword {
+        min-width: 45px;
+    }
+</style>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    document.addEventListener('DOMContentLoaded', function() {
+        const fileInput = document.getElementById('fileInput');
+        const dropZone = document.getElementById('dropZone');
+        const chooseFileBtn = document.getElementById('chooseFileBtn');
+        const fileName = document.getElementById('fileName');
+        const modeHint = document.getElementById('modeHint');
+        const progressChip = document.getElementById('progressChip');
+        const form = document.getElementById('protectForm');
+        const passwordInput = document.getElementById('password');
+        const togglePasswordBtn = document.getElementById('togglePassword');
+        const decryptButton = document.getElementById('decryptButton');
+
+        // Toggle password visibility
+        togglePasswordBtn.addEventListener('click', function() {
+            const type = passwordInput.getAttribute('type') === 'password' ? 'text' : 'password';
+            passwordInput.setAttribute('type', type);
+            this.innerHTML = type === 'password' ? 
+                '<i class="bi bi-eye"></i>' : 
+                '<i class="bi bi-eye-slash"></i>';
+        });
+
+        // File selection
+        chooseFileBtn.addEventListener('click', () => fileInput.click());
+
+        const updateFileInfo = (file) => {
+            if (!file) {
+                fileName.textContent = 'No file selected';
+                modeHint.textContent = '';
+                return;
+            }
+
+            fileName.textContent = `${file.name} (${(file.size / 1024).toFixed(1)} KB)`;
+            const looksEncrypted = file.name.toLowerCase().endsWith('.aes');
+            if (looksEncrypted) {
+                modeHint.textContent = 'Encrypted file detected — press "Decrypt" to restore.';
+                modeHint.className = 'mt-1 small text-primary';
+                decryptButton.classList.remove('btn-outline-secondary');
+                decryptButton.classList.add('btn-primary');
+            } else {
+                modeHint.textContent = 'Ready to encrypt — click "Encrypt" to secure your file.';
+                modeHint.className = 'mt-1 small text-primary';
+                decryptButton.classList.remove('btn-primary');
+                decryptButton.classList.add('btn-outline-secondary');
+            }
+        };
+
+        // File input change handler
+        fileInput.addEventListener('change', (event) => {
+            updateFileInfo(event.target.files[0]);
+        });
+
+        // Handle drag over
+        dropZone.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            dropZone.classList.add('dragover');
+        });
+
+        // Handle drag leave/end
+        ['dragleave', 'dragend'].forEach(type => {
+            dropZone.addEventListener(type, (e) => {
+                e.preventDefault();
+                dropZone.classList.remove('dragover');
+            });
+        });
+
+        // Handle file drop
+        dropZone.addEventListener('drop', (e) => {
+            e.preventDefault();
+            dropZone.classList.remove('dragover');
+            
+            if (e.dataTransfer.files.length) {
+                fileInput.files = e.dataTransfer.files;
+                updateFileInfo(e.dataTransfer.files[0]);
+            }
+        });
+
+        // Show loading state on form submit
+        form.addEventListener('submit', (e) => {
+            progressChip.classList.remove('d-none');
+            progressChip.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        });
+
+        // Initialize with empty state
+        updateFileInfo(null);
+    });
+</script>
+{% endblock %}
